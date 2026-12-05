@@ -15,6 +15,8 @@ camera frame ─► 3×3 mean ─► flat background ─► Otsu ─► blob cle
 14×14 ─► ternary layer 1 (196 → 256, popcount) ─► ReLU ─► int8 layer 2 (256 → 10) ─► argmax + margin
 ```
 
+**[Project page with a live demo](https://gttealainctorw.github.io/ternary-digit-recognizer/)**: draw a digit in your browser and watch the real network, ported bit-exactly to JavaScript, recognize it.
+
 The mathematics of every step is in [docs/ALGORITHM.md](docs/ALGORITHM.md), and the paper is in [paper/](paper/).
 
 ## Results
@@ -57,13 +59,18 @@ ternary-digit-recognizer/
 ├── tools/
 │   ├── download_mnist.py    downloads MNIST and checks its SHA-256
 │   ├── camera_viewer.py     live view of the camera on the PC (tkinter)
-│   └── capture_samples.py   captures labeled frames from the viewer
+│   ├── capture_samples.py   captures labeled frames from the viewer
+│   ├── export_web.py        exports the model and sample frames for the web demo
+│   └── make_video.py        renders the explainer video from the real model
 ├── data/camera/
 │   ├── dev/                 146 frames captured during development (used for decisions)
 │   ├── sheet_a/             164 frames of a sheet for training experiments
 │   └── sheet_b/             30 frames of a held-out sheet, used only to measure
 ├── model/model.npz          the final integer model
-├── docs/ALGORITHM.md        the mathematics, design decisions and measurements
+├── docs/
+│   ├── ALGORITHM.md         the mathematics, design decisions and measurements
+│   ├── index.html           project page (GitHub Pages)
+│   └── demo/digits.js       bit-exact JavaScript port of the preprocessing and the network
 └── paper/                   LaTeX paper and the script that draws its figures
 ```
 

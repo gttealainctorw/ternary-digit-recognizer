@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ternary Digit Recognizer: a 17 KB integer neural network on an ESP32-S3 camera</title>
+<meta name="description" content="Handwritten digit recognition with a ternary, integer-only neural network that runs on a XIAO ESP32-S3 Sense camera board. 98.43 % on MNIST, 17 448-byte model, bit-exact between Python, C and the microcontroller. Try it in your browser.">
+<meta name="author" content="Carlos Alain Martínez Aguilar">
+<meta property="og:type" content="website">
+<meta property="og:title" content="How much AI fits in 17 KB? A ternary neural network on an ESP32-S3 camera">
+<meta property="og:description" content="Integer-only handwritten digit recognition on a thumb-sized microcontroller, designed to move to an FPGA. Paper, code, video and a live demo.">
+<meta property="og:image" content="https://gttealainctorw.github.io/ternary-digit-recognizer/media/preview.png">
+<meta property="og:url" content="https://gttealainctorw.github.io/ternary-digit-recognizer/">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+  :root {
+    --bg: #070a14; --panel: #0e1424; --line: #1d2640; --text: #e6ecf7; --muted: #9aa8c4;
+    --pos: #40b3ff; --neg: #ff6a1a; --warm: #ffd98c; --accent: #7cc4ff;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 22px; }
+  header { padding: 64px 0 28px; text-align: center; }
+  h1 { font-size: clamp(28px, 4.2vw, 44px); line-height: 1.18; margin: 0 auto 18px; max-width: 900px; letter-spacing: -0.01em; }
+  .author { font-size: 20px; margin: 0; }
+  .affil { color: var(--muted); margin: 2px 0 22px; font-size: 15px; }
+  .buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 10px 20px; border-radius: 999px; background: #18223b; color: var(--text); text-decoration: none; font-weight: 600; border: 1px solid #2a3658; transition: background .15s; }
+  .btn:hover { background: #22305200; background: #223052; }
+  .btn.primary { background: #2a6df4; border-color: #2a6df4; }
+  .btn.primary:hover { background: #3b7cff; }
+  section { padding: 44px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 28px; margin: 0 0 18px; letter-spacing: -0.01em; }
+  h3 { font-size: 19px; margin: 22px 0 8px; }
+  p { margin: 0 0 14px; }
+  .muted { color: var(--muted); }
+  .hero { display: grid; grid-template-columns: 340px 1fr; gap: 40px; align-items: center; }
+  .hero video { width: 100%; border-radius: 16px; border: 1px solid var(--line); background: #000; display: block; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; margin-top: 22px; }
+  .stat { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .stat b { display: block; font-size: 26px; color: var(--warm); line-height: 1.2; }
+  .stat span { color: var(--muted); font-size: 14px; }
+  .demo { display: grid; grid-template-columns: 300px 1fr; gap: 28px; align-items: start; }
+  .pad { background: #fff; border-radius: 14px; touch-action: none; cursor: crosshair; display: block; width: 280px; height: 280px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+  .chip { padding: 6px 12px; border-radius: 999px; border: 1px solid #2a3658; background: #131b30; color: var(--text); cursor: pointer; font: 600 14px system-ui, sans-serif; }
+  .chip:hover { background: #1c2742; }
+  .chip.fail { border-color: #7a3a1a; color: #ffb48a; }
+  .stages { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+  .stages figure { margin: 0; text-align: center; }
+  .stages canvas { width: 100%; aspect-ratio: 1; image-rendering: pixelated; border-radius: 8px; border: 1px solid var(--line); background: #000; }
+  .stages figcaption { color: var(--muted); font-size: 12.5px; margin-top: 4px; line-height: 1.3; }
+  #net { width: 100%; height: auto; display: block; margin-top: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+  .verdict { display: flex; align-items: baseline; gap: 16px; margin-top: 14px; flex-wrap: wrap; }
+  .verdict .digit { font-size: 64px; font-weight: 800; color: var(--warm); line-height: 1; min-width: 48px; }
+  .note { font-size: 14px; color: var(--muted); }
+  figure.paperfig { margin: 18px 0; }
+  figure.paperfig img { width: 100%; background: #fff; border-radius: 10px; padding: 10px; }
+  figure.paperfig figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  table { border-collapse: collapse; width: 100%; font-size: 16px; }
+  td, th { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+  td:last-child, th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; overflow-x: auto; font-size: 13.5px; line-height: 1.45; }
+  code { font-family: ui-monospace, Consolas, monospace; }
+  .flow { font-family: ui-monospace, Consolas, monospace; font-size: 14px; color: var(--muted); }
+  footer { padding: 36px 0 60px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); text-align: center; }
+  @media (max-width: 820px) {
+    .hero, .demo { grid-template-columns: 1fr; }
+    .hero video { max-width: 360px; margin: 0 auto; }
+    .pad { margin: 0 auto; }
+    .stages { grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <h1>Handwritten Digit Recognition with a Ternary Network and Integer Arithmetic on an ESP32-S3 Microcontroller with a Camera</h1>
+  <p class="author">Carlos Alain Martínez Aguilar</p>
+  <p class="affil">Paper, code, data and a live demo</p>
+  <div class="buttons">
+    <a class="btn primary" href="https://github.com/gttealainctorw/ternary-digit-recognizer/blob/main/paper/paper.pdf">Paper (PDF)</a>
+    <a class="btn" href="https://github.com/gttealainctorw/ternary-digit-recognizer">Code</a>
+    <a class="btn" href="#demo">Try it</a>
+    <a class="btn" href="#cite">Cite</a>
+  </div>
+</header>
+
+<section class="wrap">
+  <div class="hero">
+    <video src="media/video_en.mp4" poster="media/poster.jpg" controls muted playsinline loop preload="metadata"></video>
+    <div>
+      <h2>How much AI fits in 17 KB?</h2>
+      <p>A complete pipeline, from the grayscale frame of a camera to the recognized digit, running on a thumb-sized <a href="https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/">Seeed Studio XIAO ESP32S3 Sense</a>. The first layer of the network has weights in {−1, 0, +1} and never multiplies: each hidden neuron is 42 popcounts over bit planes. Everything runs with integers, and Python, C and the microcontroller produce the same result bit for bit.</p>
+      <p class="muted">No machine-learning libraries: training (backpropagation, Adam, ternary weights with the straight-through estimator) is written by hand with NumPy.</p>
+      <div class="stats">
+        <div class="stat"><b>98.43 %</b><span>MNIST test accuracy, integer arithmetic</span></div>
+        <div class="stat"><b>17 448 B</b><span>the whole model</span></div>
+        <div class="stat"><b>≈ 25 ms</b><span>per camera frame at 240 MHz (network: 2.3 ms)</span></div>
+        <div class="stat"><b>256 cycles</b><span>per image in the planned FPGA design</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap" id="demo">
+  <h2>Try it in your browser</h2>
+  <p>This page runs a JavaScript port of the preprocessing and of the integer network with the real weights. It is bit-exact with the Python reference (checked on 1 690 images), so what you see is exactly what the microcontroller computes. Draw a digit, or load a real frame from the XIAO camera.</p>
+  <div class="demo">
+    <div>
+      <canvas id="pad" class="pad" width="280" height="280" aria-label="Drawing area"></canvas>
+      <div class="row"><button class="chip" id="clear">Clear</button></div>
+      <p class="note" style="margin-top:12px">Real camera frames:</p>
+      <div class="row" id="frames"></div>
+    </div>
+    <div>
+      <div class="stages">
+        <figure><canvas id="s0"></canvas><figcaption>input</figcaption></figure>
+        <figure><canvas id="s1"></canvas><figcaption>flat background</figcaption></figure>
+        <figure><canvas id="s2"></canvas><figcaption>Otsu</figcaption></figure>
+        <figure><canvas id="s3"></canvas><figcaption>cleanup</figcaption></figure>
+        <figure><canvas id="s4"></canvas><figcaption>14 × 14 input</figcaption></figure>
+      </div>
+      <canvas id="net" width="1000" height="430" aria-label="Network activity"></canvas>
+      <div class="verdict">
+        <div class="digit" id="digit">–</div>
+        <div>
+          <div id="verdict" class="muted">Draw a digit</div>
+          <div class="note" id="detail"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note" style="margin-top:14px">Blue lines: weight +1 or positive contribution; orange: −1 or negative. The device shows a digit only when the margin between the two best classes is at least 600 in three consecutive frames; otherwise it shows a dash.</p>
+</section>
+
+<section class="wrap">
+  <h2>How it works</h2>
+  <p class="flow">camera frame → 3×3 mean → flat background → Otsu → blob cleanup → robust box → OR reduction to 20 → shear deskew → center of mass → 2×2 count → 14×14 (0..4)<br>
+  14×14 → ternary layer 1 (196 → 256, popcount) → ReLU → int8 layer 2 (256 → 10) → argmax + margin</p>
+  <figure class="paperfig"><img src="media/stages.png" alt="Preprocessing stages on a real camera frame"><figcaption>Preprocessing on a real 116 × 116 camera frame: smoothing and background correction, Otsu threshold, removal of the notebook edge, its shadow and far blobs, and the 14 × 14 network input.</figcaption></figure>
+  <h3>Integer preprocessing</h3>
+  <p>Every step uses integers only: a local-mean background correction computed with running sums, Otsu's threshold with a single double-precision comparison, removal of blobs that touch two sides of the image (sheet edges, shadows) and of blobs far from the digit, a robust bounding box, a shear deskew from integer moments and a 2 × 2 count that gives 196 inputs with values 0 to 4.</p>
+  <h3>Ternary network</h3>
+  <p>Layer 1 is trained as a Ternary Weight Network: its weights are −1, 0 or +1 and its scale is folded into layer 2. Each input value is written as 3 bit planes, so a neuron is a sum of popcounts, with no multiplications. Layer 2 uses 8-bit weights. The hidden activations saturate at 255, and the worst-case analysis shows that 10-bit and 22-bit registers can never overflow, which is what an FPGA needs.</p>
+</section>
+
+<section class="wrap">
+  <h2>Results</h2>
+  <table>
+    <tr><th>Test set (integer arithmetic, exactly as on the device)</th><th>Accuracy</th></tr>
+    <tr><td>MNIST, 10 000 test images</td><td>98.43 %</td></tr>
+    <tr><td>MNIST test with random rotation, scale and stroke thickness</td><td>95.71 %</td></tr>
+    <tr><td>MNIST test with a 1-pixel stroke</td><td>95.56 %</td></tr>
+    <tr><td>2 000 simulated 96 × 96 camera photos</td><td>95.65 %</td></tr>
+    <tr><td>Held-out sheet, real camera frames (18 fours, 12 nines)</td><td>76.7 %</td></tr>
+  </table>
+  <figure class="paperfig" style="max-width:560px"><img src="media/margin.png" alt="Accepted fraction and accuracy as a function of the margin threshold"><figcaption>With a margin threshold of 600, 90.8 % of the simulated photos are accepted and 98.7 % of those are correct.</figcaption></figure>
+  <h3>Known failure</h3>
+  <p>A 4 drawn as a closed triangle, with the diagonal reaching the top of the vertical stroke, is read as 9: at 14 × 14 it is nearly the same image. You can load it in the demo above. The held-out sheet was used only to measure, never to make design decisions.</p>
+</section>
+
+<section class="wrap">
+  <h2>Next: an FPGA</h2>
+  <p>The network was designed for hardware from the start. With one hidden neuron per clock it takes 256 cycles per image, about 5 µs at 50 MHz; the weights fit in 125 248 bits, and the preprocessing can run on the pixel stream. The goal is a camera connected to an FPGA that shows the digit on 7-segment displays, with no processor in between.</p>
+</section>
+
+<section class="wrap" id="cite">
+  <h2>Cite</h2>
+<pre><code>@misc{martinez2026ternarydigits,
+  author       = {Mart{\'i}nez Aguilar, Carlos Alain},
+  title        = {Handwritten Digit Recognition with a Ternary Network and Integer
+                  Arithmetic on an {ESP32-S3} Microcontroller with a Camera},
+  year         = {2026},
+  howpublished = {\url{https://github.com/gttealainctorw/ternary-digit-recognizer}}
+}</code></pre>
+</section>
+
+<footer class="wrap">Carlos Alain Martínez Aguilar · <a href="https://github.com/gttealainctorw/ternary-digit-recognizer">github.com/gttealainctorw/ternary-digit-recognizer</a></footer>
+
+<script src="demo/digits.js"></script>
+<script>
+(async function () {
+  const model = Digits.loadModel(await (await fetch("demo/model.json")).json());
+  const frames = await (await fetch("demo/frames.json")).json();
+  const pad = document.getElementById("pad"), pctx = pad.getContext("2d");
+  const SMALL = 112, small = document.createElement("canvas");
+  small.width = small.height = SMALL;
+  const sctx = small.getContext("2d", { willReadFrequently: true });
+
+  function clearPad() { pctx.fillStyle = "#fff"; pctx.fillRect(0, 0, 280, 280); }
+  clearPad();
+
+  // ---- drawing
+  let drawing = false, last = null, pending = false, label = null;
+  function pos(e) { const r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * 280 / r.width, (e.clientY - r.top) * 280 / r.height]; }
+  pad.addEventListener("pointerdown", e => { if (label !== null) clearPad(); label = null; drawing = true; last = pos(e); pad.setPointerCapture(e.pointerId); stroke(last); });
+  pad.addEventListener("pointermove", e => { if (drawing) stroke(pos(e)); });
+  pad.addEventListener("pointerup", () => { drawing = false; last = null; });
+  function stroke(p) {
+    pctx.strokeStyle = "#111"; pctx.lineWidth = 15; pctx.lineCap = "round"; pctx.lineJoin = "round";
+    pctx.beginPath(); pctx.moveTo(last[0], last[1]); pctx.lineTo(p[0] + 0.01, p[1]); pctx.stroke();
+    last = p;
+    if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; fromPad(); }); }
+  }
+  document.getElementById("clear").onclick = () => { clearPad(); label = null; show(null); };
+
+  function fromPad() {
+    sctx.drawImage(pad, 0, 0, SMALL, SMALL);
+    const d = sctx.getImageData(0, 0, SMALL, SMALL).data, img = new Uint8Array(SMALL * SMALL);
+    for (let i = 0; i < img.length; i++) img[i] = (d[4 * i] * 299 + d[4 * i + 1] * 587 + d[4 * i + 2] * 114 + 500) / 1000 | 0;
+    run(img, SMALL, SMALL);
+  }
+
+  // ---- real frames
+  const box = document.getElementById("frames");
+  frames.forEach((f, k) => {
+    const b = document.createElement("button");
+    const fail = k === frames.length - 1;
+    b.className = "chip" + (fail ? " fail" : "");
+    b.textContent = fail ? "closed 4 (known failure)" : String(f.label);
+    b.title = f.source;
+    b.onclick = () => {
+      const img = new Uint8Array(f.w * f.h);
+      for (let i = 0; i < img.length; i++) img[i] = parseInt(f.hex.substr(2 * i, 2), 16);
+      const id = pctx.createImageData(280, 280);
+      for (let y = 0; y < 280; y++) for (let x = 0; x < 280; x++) {
+        const v = img[Math.floor(y * f.h / 280) * f.w + Math.floor(x * f.w / 280)], o = 4 * (y * 280 + x);
+        id.data[o] = id.data[o + 1] = id.data[o + 2] = v; id.data[o + 3] = 255;
+      }
+      pctx.putImageData(id, 0, 0);
+      label = f.label;
+      run(img, f.w, f.h);
+    };
+    box.appendChild(b);
+  });
+
+  // ---- stages
+  function paint(id, w, h, value) {
+    const c = document.getElementById(id); c.width = w; c.height = h;
+    const ctx = c.getContext("2d"), im = ctx.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) { const v = value(i); im.data[4 * i] = im.data[4 * i + 1] = im.data[4 * i + 2] = v; im.data[4 * i + 3] = 255; }
+    ctx.putImageData(im, 0, 0);
+  }
+
+  function run(img, w, h) {
+    const st = Digits.preprocess(img, w, h, false);
+    paint("s0", w, h, i => img[i]);
+    paint("s1", w, h, i => 255 - st.flat[i]);
+    paint("s2", w, h, i => st.raw[i] ? 0 : 255);
+    paint("s3", w, h, i => st.ink[i] ? 0 : 255);
+    paint("s4", 14, 14, i => st.x[i] * 63);
+    let any = false;
+    for (let i = 0; i < 196; i++) if (st.x[i]) { any = true; break; }
+    show(any ? { x: st.x, r: Digits.infer(model, st.x) } : null);
+  }
+
+  // ---- network view
+  const net = document.getElementById("net"), nctx = net.getContext("2d");
+  const NW = net.width, NH = net.height;
+  const inXY = i => [40 + (i % 14) * 18 + 9, 90 + Math.floor(i / 14) * 18 + 9];
+  const hXY = j => [430 + (j % 16) * 20 + 10, 55 + Math.floor(j / 16) * 20 + 10];
+  const oXY = k => [900, 30 + k * 39 + 19];
+
+  function show(s) {
+    nctx.clearRect(0, 0, NW, NH);
+    nctx.globalCompositeOperation = "lighter";
+    const x = s ? s.x : new Uint8Array(196), r = s ? s.r : null;
+    const h = r ? r.h : new Int32Array(256), hmax = Math.max(1, ...h);
+    if (r) {
+      // layer 1: lines from active inputs to the 32 most active hidden neurons
+      const top = Array.from(h, (v, j) => [v, j]).sort((a, b) => b[0] - a[0]).slice(0, 32).filter(t => t[0] > 0);
+      nctx.lineWidth = 0.6;
+      for (const [hv, j] of top) for (let i = 0; i < 196; i++) {
+        const t = model.T[i * 256 + j];
+        if (!x[i] || !t) continue;
+        nctx.strokeStyle = (t > 0 ? "rgba(64,179,255," : "rgba(255,106,26,") + (0.05 + 0.18 * x[i] / 4 * hv / hmax) + ")";
+        const a = inXY(i), b = hXY(j);
+        nctx.beginPath(); nctx.moveTo(a[0], a[1]); nctx.lineTo(b[0], b[1]); nctx.stroke();
+      }
+      // layer 2: contributions h_j · W2[j, k]
+      let cmax = 1;
+      for (let j = 0; j < 256; j++) for (let k = 0; k < 10; k++) cmax = Math.max(cmax, Math.abs(h[j] * model.W2[j * 10 + k]));
+      for (let j = 0; j < 256; j++) if (h[j]) for (let k = 0; k < 10; k++) {
+        const c = h[j] * model.W2[j * 10 + k], a = Math.abs(c) / cmax;
+        if (a < 0.08) continue;
+        nctx.strokeStyle = (c > 0 ? "rgba(64,179,255," : "rgba(255,106,26,") + (0.5 * a) + ")";
+        nctx.lineWidth = 0.4 + 1.6 * a;
+        const p = hXY(j), q = oXY(k);
+        nctx.beginPath(); nctx.moveTo(p[0], p[1]); nctx.lineTo(q[0], q[1]); nctx.stroke();
+      }
+    }
+    nctx.globalCompositeOperation = "source-over";
+    for (let i = 0; i < 196; i++) {
+      const [cx, cy] = inXY(i), v = x[i] / 4;
+      nctx.fillStyle = `rgba(${200 + 55 * v},${225 + 30 * v},255,${0.07 + 0.93 * v})`;
+      nctx.fillRect(cx - 8, cy - 8, 16, 16);
+    }
+    for (let j = 0; j < 256; j++) {
+      const [cx, cy] = hXY(j), v = h[j] / hmax;
+      nctx.fillStyle = v > 0 ? `rgba(255,217,140,${0.25 + 0.75 * v})` : "rgba(140,170,230,0.18)";
+      nctx.beginPath(); nctx.arc(cx, cy, 3 + 4.5 * v, 0, 7); nctx.fill();
+    }
+    let probs = new Array(10).fill(0);
+    if (r) {
+      const m = Math.max(...r.logits), e = Array.from(r.logits, l => Math.exp((l - m) / 700)), z = e.reduce((a, b) => a + b);
+      probs = e.map(v => v / z);
+    }
+    nctx.font = "600 17px system-ui, sans-serif"; nctx.textBaseline = "middle";
+    for (let k = 0; k < 10; k++) {
+      const [cx, cy] = oXY(k), win = r && k === r.pred;
+      nctx.fillStyle = win ? "#ffd98c" : `rgba(140,170,230,${0.25 + 0.75 * probs[k]})`;
+      nctx.beginPath(); nctx.arc(cx, cy, 7 + 7 * probs[k], 0, 7); nctx.fill();
+      nctx.fillStyle = win ? "#ffd98c" : "#9aa8c4";
+      nctx.fillText(String(k), cx + 22, cy);
+      nctx.fillStyle = "rgba(124,196,255,0.35)";
+      nctx.fillRect(cx + 40, cy - 5, 50 * probs[k], 10);
+    }
+    nctx.fillStyle = "#9aa8c4"; nctx.font = "14px system-ui, sans-serif"; nctx.textBaseline = "alphabetic";
+    nctx.fillText("196 inputs (0..4)", 40, 375);
+    nctx.fillText("256 hidden neurons, weights −1 / 0 / +1", 430, 400);
+    nctx.fillText("10 outputs, int8 weights", 820, 425);
+    const dg = document.getElementById("digit"), vd = document.getElementById("verdict"), dt = document.getElementById("detail");
+    if (!r) { dg.textContent = "–"; vd.textContent = s === null ? "Draw a digit" : "No digit found"; dt.textContent = ""; return; }
+    const ok = r.margin >= 600;
+    dg.textContent = r.pred;
+    vd.textContent = label !== null && r.pred !== label
+      ? `Wrong: this frame is a ${label}` + (ok ? " (and the margin passes: this is the known failure)" : "")
+      : ok ? "Recognized" : "Not sure: the device would show a dash";
+    dt.textContent = `margin ${r.margin} (threshold 600) · ${Array.from(h).filter(v => v > 0).length} of 256 hidden neurons active`;
+  }
+
+  show(null);
+  box.children[7].click();
+})();
+</script>
+</body>
+</html>
