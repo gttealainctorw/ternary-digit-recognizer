@@ -1,0 +1,26 @@
+# Downloaded or regenerated data
+data/mnist.npz
+data/cache/
+data/camera/latest.txt
+data/camera/viewer.log
+data/camera/saved/
+c/*.bin
+c/*.exe
+c/test_pc
+
+# Paper: LaTeX auxiliary files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+venv/
+.venv/

@@ -1,0 +1,258 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\newcommand{\popc}{\operatorname{popcount}}
+\newcommand{\ReLU}{\operatorname{ReLU}}
+
+\begin{document}
+
+\title{Handwritten Digit Recognition with a Ternary Network and Integer Arithmetic on an ESP32-S3 Microcontroller with a Camera}
+
+\author{\IEEEauthorblockN{Carlos Alain Martínez Aguilar}
+\IEEEauthorblockA{\href{mailto:carlosaalain@gmail.com}{carlosaalain@gmail.com}}}
+
+\maketitle
+
+\begin{abstract}
+We present a handwritten digit recognizer that runs entirely with integer arithmetic on the XIAO ESP32S3 Sense board, starting from the grayscale image of its camera, and that is designed to be moved to an FPGA. The preprocessing maps a photo of any size to 196 inputs in the range 0--4 through an integer Otsu threshold, a local-mean background correction, the removal of blobs that do not belong to the digit, an OR-based reduction, a moment-based shear deskew and a block count. The 196--256--10 network uses ternary weights in the first layer and 8-bit weights in the second. We show that the scale of each ternary neuron can be folded into the second layer without changing the decision, so that the first layer reduces to 42 bit counts per neuron and the model takes 17\,448 bytes. The C implementation matches the Python reference bit for bit on 12\,200 images. The system reaches 98.43\,\% on MNIST, 95.65\,\% on 2\,000 simulated photos and 76.7\,\% on a held-out sheet written separately and captured with the camera; the dominant error is a closed-triangle 4 that, at a resolution of $14\times14$, is confused with a 9. On the ESP32-S3 at 240\,MHz the network takes 2.3\,ms and the preprocessing of a $96\times96$ image 16.2\,ms. Finally, we give a cycle-by-cycle hardware model of the network: 256 cycles per image and 10- and 22-bit registers that cannot overflow.
+\end{abstract}
+
+\begin{IEEEkeywords}
+ternary neural networks, quantization, integer arithmetic, microcontrollers, ESP32-S3, digit recognition, FPGA.
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Recognizing a handwritten digit is a solved problem on a computer: a convolutional network exceeds 99\,\% on MNIST~\cite{lecun1998}. The problem changes when recognition must happen on a microcontroller with a few hundred kilobytes of RAM, from the image of a cheap camera, and when the final target is an FPGA circuit, where every multiplier uses scarce resources. In that setting the question is not only how accurate the network is, but which operations it uses, how many bits it needs, and whether the version running on the device does exactly what was measured.
+
+This work describes a complete system for the XIAO ESP32S3 Sense board under three design constraints: (i) no machine-learning library, only NumPy for training; (ii) integer inference, with no multiplications in the first layer; and (iii) bit-exact agreement between the Python reference and the C implementation. The contributions are:
+
+\begin{itemize}
+\item an integer preprocessing that brings real camera photos to the MNIST distribution, including a rule to remove blobs that do not belong to the digit (Section~\ref{sec:pre});
+\item a network with a ternary first layer whose scale is folded into the second layer, so the first layer reduces to bit counts (Section~\ref{sec:net});
+\item a C implementation of under 400 lines that matches Python bit for bit, verified on a PC and on the microcontroller itself (Section~\ref{sec:impl});
+\item an evaluation that separates the data used to decide the design from the data used to measure it, and that identifies the remaining error (Section~\ref{sec:res});
+\item a cycle-by-cycle hardware model of the network, with guaranteed register widths (Section~\ref{sec:fpga}).
+\end{itemize}
+
+The code, test data and model are available at \url{https://github.com/gttealainctorw/ternary-digit-recognizer}.
+
+\section{Related work}
+
+Low-bit quantization of neural networks is an active area. BinaryConnect~\cite{courbariaux2015} trains binary weights while keeping real-valued latent weights; binarized networks~\cite{hubara2016} and XNOR-Net~\cite{rastegari2016} also binarize the activations, so the dot product reduces to XNOR and bit counting. Ternary Weight Networks (TWN)~\cite{li2016} add the zero value, which reduces the weight approximation error at a memory cost below 2 bits per weight. Training all of them relies on the straight-through estimator~\cite{bengio2013}. Jacob et~al.~\cite{jacob2018} formalize integer-only inference with per-tensor scales and zero points. On FPGAs, FINN~\cite{umuroglu2017} shows that binarized networks map efficiently to popcount trees.
+
+This work combines ternary weights in the first layer with 8-bit integer activations and 3-bit inputs, and shows that the TWN scale disappears from inference altogether. Unlike the cited works, which focus on the network, here the preprocessing matters as much as the network: it brings photos from a real camera, with uneven lighting and marker strokes, to the shape of MNIST.
+
+\section{Integer preprocessing}
+\label{sec:pre}
+
+The preprocessing takes a $W\times H$ grayscale image and produces a $14\times14$ input with values 0 to 4. Every operation is integer except one double-precision comparison in Otsu's threshold, which is evaluated with the same operations in Python and in C. Fig.~\ref{fig:stages} shows the stages on a real photo.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{stages.pdf}
+\caption{Preprocessing stages on a real camera frame: (a) $116\times116$ crop; (b) after the $3\times3$ mean and the background correction; (c) Otsu threshold, where the notebook edge and its shadow appear as ink; (d) after removing the blobs that touch two sides of the image and the far blobs; (e) network input.}
+\label{fig:stages}
+\end{figure*}
+
+\subsection{Smoothing and flat background}
+
+The image is inverted when the stroke is dark, smoothed with a $3\times3$ mean (integer division rounding down), and the local mean over a window of radius $r=\max(2,\lfloor\max(W,H)/6\rfloor)$, clipped to the border, is subtracted:
+\begin{equation}
+f(x,y)=\operatorname{clip}\!\big(s(x,y)-\lfloor \bar s_r(x,y)\rfloor+128,\;0,\;255\big).
+\end{equation}
+The local mean is computed in Python with the integral image~\cite{crow1984} and in C with running column sums, which use a single array of $W$ integers and give the same sums. On 2\,000 simulated photos with a lighting gradient of up to $\pm40$ levels per axis, the fraction of photos in which the threshold marks more than 30\,\% of the image as ink drops from 17.8\,\% to 1.4\,\%.
+
+\subsection{Integer Otsu threshold and contrast test}
+
+With the histogram $h$ of $f$, $N$ pixels, total sum $S$, and $w_0, s_0$ the number of pixels and the sum of intensities with value $\le t$, Otsu's threshold~\cite{otsu1979} maximizes the between-class variance, which is proportional to
+\begin{equation}
+J(t)=\frac{(s_0 N - S w_0)^2}{w_0\,w_1},\qquad w_1=N-w_0 .
+\end{equation}
+The numerator fits in 64 bits; the ratio is compared in double precision. To recognize an empty sheet, the means of the two classes must differ by at least $C=12$ levels, without divisions:
+\begin{equation}
+\mu_1-\mu_0\ge C \iff s_1 w_0 - s_0 w_1 \ge C\, w_0 w_1 .
+\end{equation}
+All 200 simulated empty sheets are recognized as empty.
+
+\subsection{Blobs that are not the digit}
+
+Connected components (8-neighborhood) are labeled on the ink mask. First, every component whose box touches two or more sides of the image is removed: a sheet edge or a shadow crosses the image, while a digit touches at most one side. Then the largest component $D$ is kept and the others join it according to the rule
+\begin{equation}
+3\,d(B,D)\le L(D)\quad\text{or}\quad 8\,|B|\ge|D_0|,
+\end{equation}
+where $d$ is the gap between boxes (the larger of the row and column gaps), $L(D)$ the longer side of the current box and $|D_0|$ the size of the main component. Each join grows the box, and the process repeats until nothing changes; since the box only grows, the result does not depend on the order. Whatever never joins is removed: the holes of a notebook spiral, the margin line broken into pieces, specks. The size condition avoids removing the separate part of a digit written with two strokes.
+
+\subsection{Normalization}
+
+The ink box is taken ignoring the outer 1\,\% on each side and reduced by area to a longer side of 20 pixels: the target cell is ink if \emph{any} of its source pixels is. This OR reduction proved necessary with marker strokes, which after the reduction are about one pixel wide and came out dotted with nearest-neighbor sampling. The digit is then deskewed by shear using the integer moments of the $20\times20$ mask $b$:
+\begin{align}
+\alpha&=\frac{\mathrm{num}}{\mathrm{den}}=\frac{N\sum xy-\sum x\sum y}{N\sum y^2-(\sum y)^2},\\
+\delta_y&=\operatorname{rdiv}\!\big(\mathrm{num}\cdot(Ny-\textstyle\sum y),\ \mathrm{den}\cdot N\big),
+\end{align}
+where $\delta_y$ is the integer shift of row $y$ and $\operatorname{rdiv}$ rounds to the nearest integer with ties away from zero. The digit is centered by its center of mass in a $28\times28$ field and reduced to $14\times14$ by counting the ink pixels of each $2\times2$ block, which gives values 0 to 4. The result keeps the shape of MNIST (a 20-pixel digit centered in 28) with one quarter of the inputs.
+
+\section{Ternary integer network}
+\label{sec:net}
+
+\subsection{Architecture and training}
+
+The network is $x\in\{0,\dots,4\}^{196}\to h\in\mathbb{R}^{256}\to s\in\mathbb{R}^{10}$, with ReLU and softmax output, trained with cross-entropy, Adam~\cite{kingma2015} (learning rate $2\times10^{-3}$, batches of 128) and cosine decay~\cite{loshchilov2017} for 15 epochs. Backpropagation was written by hand in NumPy and checked with central differences (maximum relative error $2\times10^{-7}$).
+
+\subsection{Ternary weights}
+
+For each neuron $j$, the column of real weights $w$ is approximated by $\alpha_j t$ with $t_i\in\{-1,0,1\}$. For a fixed threshold $\Delta$, with $I_\Delta=\{i: |w_i|>\Delta\}$ and $t_i=\operatorname{sign}(w_i)$ on $I_\Delta$, the error $\lVert w-\alpha t\rVert^2$ is minimized by
+\begin{equation}
+\alpha^*=\frac{1}{|I_\Delta|}\sum_{i\in I_\Delta}|w_i|,
+\end{equation}
+and the optimal threshold maximizes $(\sum_{I_\Delta}|w_i|)^2/|I_\Delta|$. We use the rule $\Delta=0.7\,E|w|$ of~\cite{li2016}: the optimum is $0.67\,E|w|$ for uniform weights and $0.77\,E|w|$ for normal weights. For the trained latent weights, the threshold that would approximate them best is close to $0.94\,E|w|$ (median over the 256 neurons), because their tails are heavy; this is not a problem, since training adapts to the rule in use and the same rule is applied on export. Training uses the straight-through estimator~\cite{bengio2013}: the forward pass uses the ternary weights and the gradient is applied to the latent weights. In the final model, 48.7\,\% of the first-layer weights are zero.
+
+\subsection{From the trained network to an integer network}
+
+Three properties turn the network into an integer network without changing its decisions except for rounding. First, since $\alpha_j>0$ and the ReLU is positively homogeneous,
+\begin{equation}
+h_j=\ReLU(\alpha_j\,t_j\!\cdot\! x+b_j)=\alpha_j\,\ReLU(t_j\!\cdot\! x+b_j/\alpha_j),
+\end{equation}
+so the integer activation is $H_j=\min(\ReLU(t_j\!\cdot\!x+B_j),255)$ with $B_j=\operatorname{round}(b_j/\alpha_j)$. Second, $s_k=\sum_j \alpha_j H_j W2_{jk}+b2_k$, so $\alpha_j$ moves to multiply row $j$ of the second layer. Third, the whole second layer is divided by a common scale $\sigma$, chosen so that the largest weight becomes 127, and rounded to 8 bits; since $\sigma>0$, the $\arg\max$ does not change and $\sigma$ is never needed on the device. On MNIST, the integer network agrees with the floating-point ternary network on 99.92\,\% of the images, and the saturation at 255 is not triggered by any test image.
+
+\subsection{The first layer with bit planes}
+
+Each input $x_i\in\{0,\dots,4\}$ is written with 3 bits, $x_i=\sum_{b=0}^{2}2^b x_i^{(b)}$. With the bit planes $X^{(b)}$ and the masks $P_j$ and $N_j$ of the positions with weight $+1$ and $-1$,
+\begin{equation}
+t_j\!\cdot\! x=\sum_{b=0}^{2}2^b\Big(\popc(P_j\wedge X^{(b)})-\popc(N_j\wedge X^{(b)})\Big).
+\end{equation}
+With 32-bit words, 196 bits are 7 words, and each neuron requires 42 bit counts. The model takes 17\,448 bytes: 14\,336 of masks, 512 of 16-bit biases, 2\,560 of 8-bit weights and 40 of output biases, about 12 times less than the same network in 32-bit floating point.
+
+\subsection{Rejection by margin}
+
+Besides the digit, the network returns the margin $m=s_{(1)}-s_{(2)}$ between the two best integer scores. The device shows the digit only if $m\ge m_0$ and if it repeats in 3 consecutive frames. The threshold was calibrated on simulated photos, not on the real test photos (Fig.~\ref{fig:margin}): with $m_0=600$, 90.8\,\% of the photos are accepted and the accuracy on the accepted ones rises from 95.7\,\% to 98.7\,\%.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{margin.pdf}
+\caption{Margin calibration on 2\,000 simulated photos: fraction of accepted photos and accuracy on the accepted ones as a function of the threshold $m_0$. The vertical line marks $m_0=600$.}
+\label{fig:margin}
+\end{figure}
+
+\section{Data and final training}
+\label{sec:data}
+
+The final model is trained on 240\,000 examples: the 60\,000 MNIST training images, two copies with rotation of $\pm12^\circ$, scale from 0.85 to 1.15 and stroke thickness of $-1$, 0 or $+1$ pixels (grayscale dilation or erosion)~\cite{simard2003}, and one augmented copy in which the $20\times20$ digit is thinned to one pixel with the Zhang--Suen algorithm~\cite{zhang1984}. The latter imitates the marker stroke seen by the camera, which is 2 to 3 pixels wide in MNIST and about 1 on the camera. All examples go through the same integer preprocessing that runs on the device. Training is reproducible: repeating it yields exactly the same weights.
+
+To test the preprocessing without the camera we use a simulator: each MNIST test digit is perturbed, enlarged 1.6 to 3 times, placed at random in a $96\times96$ image as dark ink (brightness 20 to 90) on paper (150 to 230) with a lighting gradient of up to $\pm40$ per axis, and Gaussian noise with $\sigma$ from 2 to 10 is added.
+
+\section{Implementation}
+\label{sec:impl}
+
+The C library exposes two functions, \texttt{digits\_preprocess} and \texttt{digits\_classify}, uses no dynamic memory or libraries (only \texttt{stdint.h}), and its working memory consists of static arrays of about 103\,KB for images of up to $160\times160$. Bit-exact agreement with Python requires: integers only, with a single rounding function; handling the division of negative numbers by symmetry, because Python rounds towards $-\infty$ and C towards zero; evaluating the only floating-point ratio with the same operations; breaking ties the same way (the first maximum); and traversing the image in the same order.
+
+The verification compares, image by image, the 196 inputs and the prediction. On a PC, over 10\,000 MNIST images, 2\,000 simulated photos and 200 empty sheets, there are zero differences. On the ESP32-S3, the \texttt{verify\_xiao} program repeats the comparison on 160 vectors stored in the firmware, also with zero differences. Table~\ref{tab:time} summarizes the timings.
+
+\begin{table}[t]
+\centering
+\caption{Time on the ESP32-S3 at 240\,MHz}
+\label{tab:time}
+\begin{tabular}{lrr}
+\toprule
+Step & $28\times28$ & $96\times96$ \\
+\midrule
+Preprocessing & 3.00\,ms & 16.2\,ms \\
+Network (256 neurons) & 2.2\,ms & 2.3\,ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With the camera, the firmware analyzes the central $116\times116$ square of a $160\times120$ capture, leaving out 2 pixels on each edge because the first sensor row comes out about 40 levels darker. The preprocessing takes about 23\,ms and the network 2.4\,ms.
+
+\section{Results}
+\label{sec:res}
+
+\subsection{MNIST and simulated photos}
+
+Table~\ref{tab:res} collects the results, all with integer arithmetic. As a reference, the same network in floating point, trained only on preprocessed MNIST, reaches 98.23\,\%; with a ternary first layer, 98.07\,\%; and its integer version, 98.06\,\%. With 64 and 128 hidden neurons, the integer version obtains 97.23\,\% and 97.95\,\%. The final model exceeds the reference on MNIST thanks to the data augmentation.
+
+\begin{table}[t]
+\centering
+\caption{Accuracy of the final model (integer arithmetic)}
+\label{tab:res}
+\begin{tabular}{lr}
+\toprule
+Test set & Accuracy \\
+\midrule
+MNIST, 10\,000 test images & 98.43\,\% \\
+Perturbed MNIST (rotation, scale, thickness) & 95.71\,\% \\
+MNIST with a 1-pixel stroke & 95.56\,\% \\
+2\,000 simulated $96\times96$ photos & 95.65\,\% \\
+Held-out real sheet (18 fours, 12 nines) & 76.7\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Real camera}
+
+During development, 146 real frames were captured, mostly fours and nines, which were the hard digits. The final model reads 91.8\,\% of them correctly and no error passes the margin of 600. However, that number does not measure the accuracy of the system: many frames are almost identical, and the far-blob rule was designed from the errors on the 9 in those same frames.
+
+For an honest measurement, two sheets were written separately: sheet A for a possible training, and sheet B, written later and used only to measure. The capture keeps a frame only if the digit is complete (its ink, after cleanup, does not touch the border) and if its input differs from that of the previous frame. On sheet B, the system correctly reads 12 of 18 frames of fours and 11 of 12 of nines (76.7\,\%). The 6 misread fours are of the same kind: a closed-triangle 4 whose diagonal reaches the top of the vertical stroke; three of them pass the margin of 600 and would be shown as 9. Fig.~\ref{fig:four} explains the error: at $14\times14$, that 4 is a closed loop over a vertical stroke, just like a 9, and the only distinguishing feature is the tip of the horizontal bar, one or two cells wide.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.85\columnwidth]{four_nine.pdf}
+\caption{Top, frames from the held-out sheet; bottom, the $14\times14$ input. The closed-triangle 4 (center) is nearly identical to a 9 at this resolution.}
+\label{fig:four}
+\end{figure}
+
+We tried adding the 164 photos of sheet A to the training set with 30 augmented copies each (about 4\,900 examples). With the same seed, the result on sheet B became 11 of 18 fours and 12 of 12 nines, and the accuracy dropped on MNIST (98.08\,\%) and on the simulated photos (95.20\,\%). Sheet A contained only two or three fours of that kind, so the final model does not use own photos.
+
+At an earlier stage of development, with 94 real frames and 3 seeds, increasing the input resolution to a binary $28\times28$ was compared with doubling the hidden neurons from 128 to 256: the latter improved the real frames more (78.4\,\% against 74.1\,\%) at a much smaller cost in the first layer, which motivated the final architecture.
+
+\section{Towards an FPGA implementation}
+\label{sec:fpga}
+
+The network lends itself to an architecture with one hidden neuron per cycle: $P_j$, $N_j$, $B_j$ and row $j$ of the second layer are read from memory; six adder trees count the bits of $P_j\wedge X^{(b)}$ and $N_j\wedge X^{(b)}$; a comparator applies the ReLU and the saturation; and ten $8\times8$-bit multipliers accumulate $H_j W2_{jk}$. The whole network takes 256 cycles, about 5\,\textmu s at 50\,MHz. A Python model of this circuit, cycle by cycle, agrees with the integer network in prediction and margin.
+
+Register widths are obtained from the worst case of the weights: $|z_j|\le 4\sum_i|t_{ij}|+|B_j|\le 478$ (10 signed bits) in the first layer and $|s_k|\le 255\sum_j|W2_{jk}|+|B2_k|\le 1\,195\,295$ (22 signed bits) in the second; with these widths the network cannot overflow on any input. The weights take 125\,248 bits of memory. In the preprocessing, the mean, the background correction and the histogram admit streaming with a few tens of line buffers; the blob removal, a breadth-first search in C, is the part that needs the most design work.
+
+\section{Conclusions}
+
+A complete digit recognizer, from the camera image to the decision, can run with integer arithmetic on a microcontroller with a 17\,KB model and a first layer without multiplications, and the scale of the ternary weights disappears from inference thanks to the homogeneity of the ReLU and the invariance of the $\arg\max$. Bit-exact agreement between Python and C made it possible to attribute every difference observed with the camera to the camera itself and not to the implementation. Real tests showed that the preprocessing (background, edges, blobs and stroke thickness) matters as much as the network. The current limit is resolution: at $14\times14$, a closed-triangle 4 and a 9 are almost the same image. The next steps are to improve that case with more local resolution or more samples, and to move the network, and then the preprocessing, to an FPGA.
+
+\begin{thebibliography}{99}
+
+\bibitem{lecun1998} Y. LeCun, L. Bottou, Y. Bengio, and P. Haffner, ``Gradient-based learning applied to document recognition,'' \emph{Proc. IEEE}, vol.~86, no.~11, pp.~2278--2324, 1998.
+
+\bibitem{otsu1979} N. Otsu, ``A threshold selection method from gray-level histograms,'' \emph{IEEE Trans. Syst., Man, Cybern.}, vol.~9, no.~1, pp.~62--66, 1979.
+
+\bibitem{crow1984} F. C. Crow, ``Summed-area tables for texture mapping,'' in \emph{Proc. SIGGRAPH}, 1984, pp.~207--212.
+
+\bibitem{li2016} F. Li, B. Zhang, and B. Liu, ``Ternary weight networks,'' arXiv:1605.04711, 2016.
+
+\bibitem{bengio2013} Y. Bengio, N. Léonard, and A. Courville, ``Estimating or propagating gradients through stochastic neurons for conditional computation,'' arXiv:1308.3432, 2013.
+
+\bibitem{courbariaux2015} M. Courbariaux, Y. Bengio, and J.-P. David, ``BinaryConnect: Training deep neural networks with binary weights during propagations,'' in \emph{Advances in Neural Information Processing Systems}, 2015.
+
+\bibitem{hubara2016} I. Hubara, M. Courbariaux, D. Soudry, R. El-Yaniv, and Y. Bengio, ``Binarized neural networks,'' in \emph{Advances in Neural Information Processing Systems}, 2016.
+
+\bibitem{rastegari2016} M. Rastegari, V. Ordonez, J. Redmon, and A. Farhadi, ``XNOR-Net: ImageNet classification using binary convolutional neural networks,'' in \emph{Proc. ECCV}, 2016.
+
+\bibitem{jacob2018} B. Jacob \emph{et al.}, ``Quantization and training of neural networks for efficient integer-arithmetic-only inference,'' in \emph{Proc. IEEE CVPR}, 2018.
+
+\bibitem{umuroglu2017} Y. Umuroglu \emph{et al.}, ``FINN: A framework for fast, scalable binarized neural network inference,'' in \emph{Proc. ACM/SIGDA FPGA}, 2017.
+
+\bibitem{kingma2015} D. P. Kingma and J. Ba, ``Adam: A method for stochastic optimization,'' in \emph{Proc. ICLR}, 2015.
+
+\bibitem{loshchilov2017} I. Loshchilov and F. Hutter, ``SGDR: Stochastic gradient descent with warm restarts,'' in \emph{Proc. ICLR}, 2017.
+
+\bibitem{simard2003} P. Y. Simard, D. Steinkraus, and J. C. Platt, ``Best practices for convolutional neural networks applied to visual document analysis,'' in \emph{Proc. ICDAR}, 2003.
+
+\bibitem{zhang1984} T. Y. Zhang and C. Y. Suen, ``A fast parallel algorithm for thinning digital patterns,'' \emph{Commun. ACM}, vol.~27, no.~3, pp.~236--239, 1984.
+
+\end{thebibliography}
+
+\end{document}
