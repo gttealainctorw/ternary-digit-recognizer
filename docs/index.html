@@ -8,7 +8,7 @@
 <meta name="author" content="Carlos Alain Martínez Aguilar">
 <meta property="og:type" content="website">
 <meta property="og:title" content="How much AI fits in 17 KB? A ternary neural network on an ESP32-S3 camera">
-<meta property="og:description" content="Integer-only handwritten digit recognition on a thumb-sized microcontroller, designed to move to an FPGA. Paper, code, video and a live demo.">
+<meta property="og:description" content="Integer-only handwritten digit recognition on a thumb-sized microcontroller, and in VHDL on a Cyclone IV FPGA fed directly by the camera. Paper, code, video and a live demo.">
 <meta property="og:image" content="https://gttealainctorw.github.io/ternary-digit-recognizer/media/preview.png">
 <meta property="og:url" content="https://gttealainctorw.github.io/ternary-digit-recognizer/">
 <meta name="twitter:card" content="summary_large_image">
@@ -83,6 +83,7 @@
     <a class="btn primary" href="https://github.com/gttealainctorw/ternary-digit-recognizer/blob/main/paper/paper.pdf">Paper (PDF)</a>
     <a class="btn" href="https://github.com/gttealainctorw/ternary-digit-recognizer">Code</a>
     <a class="btn" href="#demo">Try it</a>
+    <a class="btn" href="#fpga">FPGA</a>
     <a class="btn" href="#cite">Cite</a>
   </div>
 </header>
@@ -98,7 +99,7 @@
         <div class="stat"><b>98.43 %</b><span>MNIST test accuracy, integer arithmetic</span></div>
         <div class="stat"><b>17 448 B</b><span>the whole model</span></div>
         <div class="stat"><b>≈ 25 ms</b><span>per camera frame at 240 MHz (network: 2.3 ms)</span></div>
-        <div class="stat"><b>256 cycles</b><span>per image in the planned FPGA design</span></div>
+        <div class="stat"><b>11.5 fps</b><span>on a Cyclone IV FPGA fed by the camera, identical to Python</span></div>
       </div>
     </div>
   </div>
@@ -161,9 +162,17 @@
   <p>A 4 drawn as a closed triangle, with the diagonal reaching the top of the vertical stroke, is read as 9: at 14 × 14 it is nearly the same image. You can load it in the demo above. The held-out sheet was used only to measure, never to make design decisions.</p>
 </section>
 
-<section class="wrap">
-  <h2>Next: an FPGA</h2>
-  <p>The network was designed for hardware from the start. With one hidden neuron per clock it takes 256 cycles per image, about 5 µs at 50 MHz; the weights fit in 125 248 bits, and the preprocessing can run on the pixel stream. The goal is a camera connected to an FPGA that shows the digit on 7-segment displays, with no processor in between.</p>
+<section class="wrap" id="fpga">
+  <h2>On an FPGA</h2>
+  <p>The whole pipeline also runs in VHDL on an ALINX AX301 board (Intel Cyclone IV EP4CE6, 6 272 logic elements, 50 MHz). The XIAO is only the camera: it sends the raw 116 × 116 crop over a 2 Mbaud UART, and the FPGA does everything else, from the 3 × 3 mean and an exact integer Otsu threshold to blob cleanup with union-find labeling in hardware, the deskew and the ternary network. The digit and its margin appear on the board's 7-segment displays.</p>
+  <div class="stats">
+    <div class="stat"><b>98 %</b><span>of the logic elements (6 153 of 6 272), 29 of 30 memory blocks</span></div>
+    <div class="stat"><b>11.5 fps</b><span>with the camera, limited by the UART (67 ms per image)</span></div>
+    <div class="stat"><b>1.1 ms</b><span>for the serial network: one input per clock, one multiplier</span></div>
+    <div class="stat"><b>0 bits</b><span>of difference from Python, in ModelSim and on the board</span></div>
+  </div>
+  <figure class="paperfig"><img src="media/fpga_camera.png" alt="Real camera frames processed by the FPGA: crop, ink mask with the digit box, and the 196 network inputs"><figcaption>Real XIAO frames processed by the FPGA. The 9 is surrounded by 14 noise blobs that the FPGA removes; the box and the 196 inputs are what the FPGA reported, and they equal Python's.</figcaption></figure>
+  <p>The design, the frame protocol, the testbenches and every test are described in <a href="https://github.com/gttealainctorw/ternary-digit-recognizer/blob/main/docs/FPGA.md">docs/FPGA.md</a>.</p>
 </section>
 
 <section class="wrap" id="cite">

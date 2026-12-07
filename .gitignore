@@ -24,3 +24,16 @@ __pycache__/
 .ipynb_checkpoints/
 venv/
 .venv/
+
+# FPGA: Quartus and ModelSim outputs, generated vectors
+fpga/**/db/
+fpga/**/incremental_db/
+fpga/**/output_files/
+fpga/**/greybox_tmp/
+fpga/**/*.qws
+fpga/**/transcript
+fpga/**/*.wlf
+fpga/**/compile.log
+fpga/recognizer/sim/
+fpga/recognizer/vectors.txt
+fpga/**/modelsim.ini

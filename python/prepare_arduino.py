@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
-SKETCHES = ["verify_xiao", "digit_camera"]
+SKETCHES = ["verify_xiao", "digit_camera", "fpga_camera"]
 LIBRARY = ["digits.c", "digits.h", "digits_model.h"]
 SAMPLE = [("mnist", "test_mnist.bin", 100), ("camera", "test_camera.bin", 40), ("empty", "test_empty.bin", 20)]
 INPUTS = 196

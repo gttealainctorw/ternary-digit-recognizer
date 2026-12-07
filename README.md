@@ -1,12 +1,13 @@
 # ternary-digit-recognizer
 
-**Handwritten digit recognition with integer arithmetic on an ESP32-S3 microcontroller with a camera, designed to move to an FPGA.**
+**Handwritten digit recognition with integer arithmetic on an ESP32-S3 microcontroller with a camera, and in VHDL on an FPGA.**
 
 A complete pipeline, from the grayscale camera frame to the recognized digit, that runs on a [Seeed Studio XIAO ESP32S3 Sense](https://wiki.seeedstudio.com/xiao_esp32s3_getting_started/):
 
 * **No machine-learning libraries.** Training is written by hand with NumPy: backpropagation, Adam, ternary weights and the straight-through estimator.
 * **Integer-only inference.** The first layer of the network uses weights in {−1, 0, +1} and does not multiply: each neuron is 42 popcounts over bit planes. The whole model takes **17 448 bytes**.
 * **Python and C match bit for bit.** The C library (`c/digits.c`, under 400 lines, only `<stdint.h>`, no dynamic memory) reproduces the Python reference exactly. This is checked on 12 200 images on a PC and on 160 test vectors on the XIAO itself.
+* **The whole pipeline also runs on an FPGA.** On an ALINX AX301 (Cyclone IV, 6 272 logic elements) the camera feeds the FPGA directly, and the FPGA does all the preprocessing (including union-find blob labeling) and the network at 11.5 images per second, with answers identical to Python's. See [docs/FPGA.md](docs/FPGA.md).
 * **Honest evaluation.** The development frames that guided design decisions are kept apart from a sheet written separately and used only to measure, and the remaining failure is documented.
 
 ```
@@ -34,7 +35,7 @@ All numbers use integer arithmetic, exactly as the code runs on the microcontrol
 * With a rejection margin of 600, 90.8 % of the simulated photos are accepted and 98.7 % of those are correct. On the device, a digit is shown only if it passes the margin in 3 consecutive frames; otherwise a dash is shown.
 * **Known failure:** a 4 drawn as a closed triangle (diagonal reaching the top of the vertical stroke) is read as 9. At 14 × 14 it is nearly the same image as a 9.
 * **Speed on the XIAO ESP32S3 at 240 MHz:** preprocessing takes 3.00 ms for a 28 × 28 image and 16.2 ms for 96 × 96 (about 23 ms for the 116 × 116 camera crop). The network takes 2.2–2.3 ms.
-* **Towards an FPGA:** one hidden neuron per clock takes 256 clocks per image. Registers of 10 and 22 bits cannot overflow on any input, and the weights fit in 125 248 bits.
+* **On the FPGA (50 MHz):** 6 153 of 6 272 logic elements (98 %), 29 of 30 memory blocks, 21 of 30 multipliers. The network takes about 55 000 clocks (1.1 ms); with the camera wired directly, the board processes 11.5 images per second, limited by the 2 Mbaud UART. Every stage matches Python bit for bit in ModelSim and on the board.
 
 ## Repository layout
 
@@ -55,7 +56,12 @@ ternary-digit-recognizer/
 │   └── test_pc.c            bit-exactness check against Python
 ├── arduino/
 │   ├── verify_xiao/         runs the bit-exactness check and timings on the XIAO
-│   └── digit_camera/        recognizes the digit the camera sees
+│   ├── digit_camera/        recognizes the digit the camera sees
+│   ├── fpga_camera/         same, and sends the 196 inputs to the FPGA
+│   └── direct_camera/       sends the raw camera crop to the FPGA (stage 5)
+├── fpga/
+│   ├── board_test/          LEDs, displays and UART echo on the AX301
+│   └── recognizer/          VHDL design, Quartus project, ModelSim testbenches and board tests
 ├── tools/
 │   ├── download_mnist.py    downloads MNIST and checks its SHA-256
 │   ├── camera_viewer.py     live view of the camera on the PC (tkinter)
@@ -69,6 +75,7 @@ ternary-digit-recognizer/
 ├── model/model.npz          the final integer model
 ├── docs/
 │   ├── ALGORITHM.md         the mathematics, design decisions and measurements
+│   ├── FPGA.md              the FPGA design, its verification and how to build it
 │   ├── index.html           project page (GitHub Pages)
 │   └── demo/digits.js       bit-exact JavaScript port of the preprocessing and the network
 └── paper/                   LaTeX paper and the script that draws its figures
@@ -76,7 +83,7 @@ ternary-digit-recognizer/
 
 ## Quick start
 
-Requirements: Python ≥ 3.10 with NumPy and Matplotlib (`pip install -r requirements.txt`), and optionally `gcc` and the Arduino IDE 2.
+Requirements: Python ≥ 3.10 with NumPy and Matplotlib (`pip install -r requirements.txt`), and optionally `gcc`, the Arduino IDE 2, and for the FPGA Quartus Prime Lite 17.1, ModelSim and `pyserial`.
 
 ```bash
 python python/train.py          # downloads MNIST, trains (about 6 minutes), writes model/ and c/digits_model.h
@@ -115,6 +122,19 @@ arduino-cli upload  --fqbn esp32:esp32:XIAO_ESP32S3:PSRAM=opi -p COM9 arduino/di
 ```
 
 Details and serial commands are in [arduino/README.md](arduino/README.md). To see what the camera sees while you aim it, run `python tools/camera_viewer.py --port COM9`.
+
+## On an FPGA
+
+The `fpga/recognizer/` folder is a VHDL implementation for the **ALINX AX301** (Cyclone IV EP4CE6F17C8). Wire the XIAO's TX (D6) to pin 3 of the board's J1 header and GND to pin 1, load `arduino/direct_camera` on the XIAO, and build with Quartus Prime Lite 17.1:
+
+```bash
+cd fpga/recognizer
+python gen_vhdl.py                       # network ROM from model/model.npz
+quartus_sh --flow compile digits_fpga
+quartus_pgm -c "USB-Blaster [USB-0]" -m JTAG -o "p;output_files/digits_fpga.sof"
+```
+
+The digit and its margin appear on the board's displays, and every intermediate value goes out on the board's USB-UART. `python fpga/recognizer/test_camera.py COM8 COM9 50` compares 50 camera images with Python byte by byte. The design, the frame protocol, the ModelSim testbenches and all the tests are described in [docs/FPGA.md](docs/FPGA.md).
 
 ## Data
 
