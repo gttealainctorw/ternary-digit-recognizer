@@ -144,5 +144,3 @@ The digit and its margin appear on the board's displays, and every intermediate 
 ## Author
 
 Carlos Alain Martínez Aguilar.
-
-A step-by-step book that builds this project from scratch, in Spanish, is kept separately.
